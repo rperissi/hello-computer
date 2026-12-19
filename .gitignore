@@ -1,0 +1,11 @@
+/build/
+/roms/
+/.venv/
+__pycache__/
+.DS_Store
+*.po
+*.2mg
+*.zip
+*.mp4
+*.mov
+*.wav
