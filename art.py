@@ -3,10 +3,6 @@ from math import sin, cos, pi
 import numpy as np
 from PIL import Image, ImageDraw
 
-# Neutral SHR grays. The drawing code uses 1 for ink and 13 for paper.
-PALETTE = [0x000,0x000,0x111,0x222,0x444,0x333,0x555,0x777,
-           0x888,0xfff,0xccc,0xddd,0xeee,0xfff,0xaaa,0xbbb]
-
 # The movie does not resolve every character. All interpretive copy is here.
 DESKTOP = ['Formulae','Inventory','Editor','Maintenance',
            'Products','Procedures','Lab\nReport','Synthesis',
@@ -53,11 +49,10 @@ SMALL=dict(zip("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789",
 SMALL.update({'.':'00004','-':'00e00',' ':'00000'})
 
 class Art:
-    def __init__(self, gs):
-        self.gs=gs
-        self.w,self.h=(320,200) if gs else (560,192)
+    def __init__(self):
+        self.w,self.h=560,192
         self.sx,self.sy=self.w/320,self.h/200
-        self.ink,self.paper,self.trim,self.rail=(1,13,10,4) if gs else (0,1,1,0)
+        self.ink,self.paper,self.trim,self.rail=(0,1,1,0)
         self.cache={}
         self.bases={}
 
@@ -72,11 +67,7 @@ class Art:
 
     def text(self,x,y,string,kind='body',center=False,c=None):
         # Keep the body type small enough to leave the right half of the pane open.
-        w,h,advance={'menu':(6,8,8),'title':(5,7,6),'body':(5,7,6),
-                     'micro':(4,5,5),'atom':(4,5,5),'result':(9,7,11),
-                     'icon':(5,7,6)}[kind]
-        if not self.gs:
-            w,h,advance={'menu':(10,8,14),'title':(8,7,10),'body':(7,7,10),
+        w,h,advance={'menu':(10,8,14),'title':(8,7,10),'body':(7,7,10),
                          'micro':(6,5,8),'atom':(6,5,8),'result':(15,7,18),
                          'icon':(8,7,10)}[kind]
         u,v=self.point(x,y)
@@ -93,7 +84,7 @@ class Art:
                             for row in SMALL[char.upper()]],np.uint8)
             glyph=Image.fromarray(g*255).resize((w,hh),Image.Resampling.NEAREST)
             self.im.paste(self.ink if c is None else c,(u,v+int(sub)*3,u+w,v+int(sub)*3+hh),glyph)
-            if kind=='result' and not self.gs:
+            if kind=='result':
                 self.im.paste(self.ink,(u+1,v,u+w+1,v+hh),glyph)
             u+=advance
             sub=False
@@ -122,7 +113,7 @@ class Art:
                 self.rect(x-15,y+6,x+15,y+22,face,self.ink)
             for j,s in enumerate(label.splitlines()):
                 r=len(s)*3+1
-                self.rect(x-r,y+26+9*j,x+r,y+35+9*j,self.ink if on else (9 if self.gs else 1))
+                self.rect(x-r,y+26+9*j,x+r,y+35+9*j,self.ink if on else 1)
                 self.text(x,y+27+9*j,s,'icon',True,self.paper if on else self.ink)
 
     def window(self,design):
@@ -131,7 +122,7 @@ class Art:
         self.rect(x,y,r,b,p,k)
         self.rect(x+1,y+1,r-1,y+11,t)
         for yy in range(y+2,y+11,2):
-            self.line((x+1,yy),(r-1,yy),c=5 if self.gs else 0)
+            self.line((x+1,yy),(r-1,yy),c=0)
         self.rect(x+10,y+2,x+19,y+10,p,k)
         self.rect(x+76,y+1,x+190,y+11,p)
         self.text(x+133,y+3,'MOLECULAR DESIGN' if design else 'CHEMICAL SIMULATION','title',True)
@@ -155,7 +146,7 @@ class Art:
             grid=(np.indices((self.h,self.w)).sum(0)%2).astype(np.uint8)
             # A lower-contrast checker keeps the 320-mode desktop from
             # overpowering the black-and-white folder names.
-            self.im=Image.fromarray(6+grid*9 if self.gs else grid)
+            self.im=Image.fromarray(grid)
             self.d=ImageDraw.Draw(self.im)
             self.menu()
             if name in ('desk','select','open'):
@@ -216,8 +207,8 @@ class Art:
                     for q in np.linspace(0,2*pi,39)]
         self.line(*ellipse(r,r,0))
         for f in (.27,.62,.87):
-            self.line(*ellipse(r,r*f,tilt),c=6 if self.gs else 0)
-        self.line(*ellipse(.30*r,r,tilt),c=5 if self.gs else 0)
+            self.line(*ellipse(r,r*f,tilt),c=0)
+        self.line(*ellipse(.30*r,r,tilt),c=0)
 
     def detail(self,j,blink=False):
         if j==0:
@@ -328,7 +319,6 @@ class Art:
 
     def preview(self,k):
         a=self.draw(k)
-        pal=np.array([[((p>>n)&15)*17 for n in (8,4,0)] for p in PALETTE],np.uint8)
-        im=Image.fromarray(pal[a] if self.gs else a*255)
-        return im.resize((1280,4800) if self.gs else (1120,2688),Image.Resampling.NEAREST).resize(
-            (1280,960) if self.gs else (1120,840),Image.Resampling.BOX)
+        im=Image.fromarray(a*255)
+        return im.resize((1120,6720),Image.Resampling.NEAREST).resize(
+            (1120,840),Image.Resampling.BOX)

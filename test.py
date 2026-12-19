@@ -12,21 +12,20 @@ from PIL import Image
 from build import HERE,WORK,DISK,script,spin,BEATS,HOLD,info_page
 
 machine=sys.argv[1]
-gs=machine.startswith('apple2gs') and not os.getenv('HC_DHGR')
-build=WORK/('IIgs' if gs else 'IIe')
+build=WORK
 seq=script()+spin()
 title=len(script())-1
 out=Path(tempfile.mkdtemp(prefix='hc-'+machine+'-',dir='/tmp'))
 print(out,flush=True)
 image=shutil.copy2(build/DISK,out)
-assert Path(image).stat().st_size==(800 if gs else 140)*1024
+assert Path(image).stat().st_size==140*1024
 cmd=[os.environ.get('MAME','mame'),machine,'-rompath',os.environ.get('MAME_ROMS',str(HERE/'roms')),
      '-noreadconfig','-nothrottle','-skip_gameinfo','-sound','none','-video','none',
      '-cfg_directory',out,'-nvram_directory',out,'-snapshot_directory',out,
      '-autoboot_script',HERE/'test.lua','-seconds_to_run','125','-wavwrite',out/'sound.wav',
-     '-flop3' if gs else '-flop1',image]
+     '-flop1',image]
 with (out/'test.log').open('w') as log:
-    subprocess.run(cmd,cwd=out,env=dict(os.environ,HC_SHR=str(int(gs)),HC_OUT=str(out),
+    subprocess.run(cmd,cwd=out,env=dict(os.environ,HC_OUT=str(out),
                    HC_IIGS=str(int(machine.startswith('apple2gs'))),
                    HC_TITLE=str(title),HC_TICKS=str(sum(n for k,n in seq))),
                    stdout=log,stderr=subprocess.STDOUT,check=True,timeout=90)
@@ -55,19 +54,18 @@ assert rgb('beforeHelp')==rgb('idle')!=rgb('help')
 assert rgb('help')==rgb('info')==rgb('reopened')
 assert rgb('resumed')==rgb('selected')
 text=(out/'help.bin').read_bytes()
-for addr,line in info_page(gs):
+for addr,line in info_page():
     assert text[addr-0x400:addr-0x400+40]==line,addr
 observed=[(int(i),int(t)) for i,t in re.findall(r'CUE\s+(\d+)\s+(\d+)',report)]
 assert [i for i,t in observed]==list(range(len(seq))),observed[:10]
 def compare(i,k,prefix=''):
     actual=(out/f'{prefix}{i}.bin').read_bytes()
     expected=(build/f'{prefix}{k}.raw').read_bytes()
-    if not gs:
-        # Only the first 120 bytes in each 128-byte group are visible.
-        # The player leaves the eight screen holes as it found them.
-        def visible(data):
-            return b''.join(data[j:j+120] for j in range(0,len(data),128))
-        actual,expected=visible(actual),visible(expected)
+    # Only the first 120 bytes in each 128-byte group are visible.
+    # The player leaves the eight screen holes as it found them.
+    def visible(data):
+        return b''.join(data[j:j+120] for j in range(0,len(data),128))
+    actual,expected=visible(actual),visible(expected)
     assert actual==expected,(i,k,len(actual),sum(x!=y for x,y in zip(actual,expected)))
 t=0
 for (i,done),(k,delay) in zip(observed,seq):

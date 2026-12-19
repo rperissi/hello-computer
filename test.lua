@@ -1,10 +1,8 @@
 -- MAME: inspect the player after it finishes each cue. No CPU speed overrides.
 local dest=os.getenv("HC_OUT")
-local machine, cpu, mem, observer, vram, started, desktop, apple, speaker
+local machine, cpu, mem, observer, started, desktop, apple, speaker
 local firstSelect, ending, previousEdge, demoTime
 local frame, last=0,-1
-local pixels={}
-local gs=os.getenv("HC_SHR")=="1"
 local iigs=os.getenv("HC_IIGS")=="1"
 local quitHelp=os.getenv("HC_QUIT_HELP")=="1"
 local seedBorder, borderWrites
@@ -49,19 +47,12 @@ local function finished(_,id)
         else
             print("CUE",id,t)
         end
-        local buf
-        if gs then
-            -- A debugger read of 32K of E1 memory charges 32K slow bus
-            -- cycles in MAME. Collect stores instead so timing stays real.
-            buf=table.concat(pixels)
-        else
-            -- At this instruction 80STORE is on and PAGE1 is selected.
-            -- Inspect the two planes, restoring PAGE1 before resuming.
-            buf=mem:read_range(0x2000,0x3fff,8)
-            mem:write_u8(0xc055,0)
-            buf=buf..mem:read_range(0x2000,0x3fff,8)
-            mem:write_u8(0xc054,0)
-        end
+        -- At this instruction 80STORE is on and PAGE1 is selected.
+        -- Inspect the two planes, restoring PAGE1 before resuming.
+        local buf=mem:read_range(0x2000,0x3fff,8)
+        mem:write_u8(0xc055,0)
+        buf=buf..mem:read_range(0x2000,0x3fff,8)
+        mem:write_u8(0xc054,0)
         local f=assert(io.open(dest.."/"..name..".bin","wb"))
         f:write(buf)
         f:close()
@@ -111,11 +102,6 @@ emu.register_frame_done(function()
                 previousEdge=now
             end
         end)
-        if gs then
-            vram=mem:install_write_tap(0xe12000,0xe19cff,"hc_video",function(addr,v)
-                pixels[addr-0xe11fff]=string.char(v)
-            end)
-        end
     end
     if not desktop then
         if frame==880 then snap("boot") end

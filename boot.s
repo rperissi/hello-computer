@@ -14,12 +14,8 @@ launch: cld
         jmp fail
 :       sec
         jsr $fe1f
-.if GS
-        bcs fail
-.else
         bcs :+
-.endif
-        ; Both players restore these IIgs settings on Open-Apple-Q.
+        ; The player restores these IIgs settings on Open-Apple-Q.
         lda $c022
         sta $84
         lda $c029
@@ -34,27 +30,6 @@ launch: cld
         lda $c034
         and #$f0
         sta $c034
-.if GS
-        ; ProDOS boot, not a GS/OS application. The three banks must be
-        ; physically distinct before the show is loaded into them.
-        .setcpu "65816"
-        .a8
-        lda #2
-        sta f:$024000
-        inc a
-        sta f:$034000
-        inc a
-        sta f:$044000
-        lda f:$024000
-        cmp #2
-        bne fail
-        lda f:$034000
-        cmp #3
-        bne fail
-        lda f:$044000
-        cmp #4
-        bne fail
-.else
 :
         ; 80STORE and HIRES make PAGE2 select auxiliary $2000-$3fff.
         ; A 1K 80-column card alone is not enough.
@@ -88,7 +63,6 @@ probe:
         rts
 probe_end:
 found:
-.endif
         jsr $bf00
         .byte $c8
         .word open
@@ -122,8 +96,4 @@ read:   .byte 4,0
 close:  .byte 1,0
 filename: .byte 14,"HELLO.COMPUTER"
 error:
-.if GS
-        .byte "CHECK DISK OR IIGS MEMORY (512K MIN.)",13,0
-.else
         .byte "CHECK DISK OR 128K II MEMORY",13,0
-.endif

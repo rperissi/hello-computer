@@ -18,8 +18,7 @@ def screen(im,gs):
 
 def export(run,out):
     gs=run.name.startswith('hc-apple2gs')
-    shr=(run/DISK).stat().st_size==800*1024
-    build=WORK/('IIgs' if shr else 'IIe')
+    build=WORK
     disk=(build/DISK).read_bytes()
     assert disk==(run/DISK).read_bytes()
     log=(run/'test.log').read_text()
@@ -29,8 +28,6 @@ def export(run,out):
     ticks=len(list(run.glob('movie-????.png'))) if keyboard else sum(n for k,n in script()+spin())
     assert ticks>0
     assert all((run/f'movie-{i:04d}.png').is_file() for i in range(ticks))
-    if shr:
-        out=out/'SHR'
     out.mkdir(parents=True,exist_ok=True)
     prefix=out/TITLE
     with Image.open(run/('title.png' if keyboard else 'result.png')) as raw:

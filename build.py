@@ -1,8 +1,8 @@
-"""Compile the double hi-res and SHR shows to sparse byte spans."""
+"""Compile the double hi-res animation to sparse byte spans."""
 from pathlib import Path
 import argparse, os, struct, subprocess
 import numpy as np
-from art import Art, PALETTE
+from art import Art
 
 HERE=Path(__file__).resolve().parent
 TITLE='Hello Computer'
@@ -68,8 +68,7 @@ def spin():
 def dhgr_row(y,aux):
     return (y&7)*1024+((y>>3)&7)*128+(y>>6)*40+8192*aux
 
-def pack(a,gs):
-    if gs:return ((a[:,::2]<<4)|a[:,1::2]).tobytes()
+def pack(a):
     bits=a.reshape(192,40,2,7)
     buf=np.zeros(16384,np.uint8)
     for y,row in enumerate(np.packbits(bits,axis=3,bitorder='little').reshape(192,40,2)):
@@ -78,14 +77,13 @@ def pack(a,gs):
         buf[i+8192:i+8232]=row[:,0]
     return buf.tobytes()
 
-def spans(old,new,gs):
+def spans(old,new):
     # Encode DHGR in display order. Bits 7..14 are y, bit 6 selects
     # the auxiliary half of the line and bits 0..5 are the byte within it.
-    if not gs:
-        def linear(buf):
-            return b''.join(buf[i:i+40] for y in range(192) for i in
-                            (dhgr_row(y,0),dhgr_row(y,1)))
-        old,new=linear(old),linear(new)
+    def linear(buf):
+        return b''.join(buf[i:i+40] for y in range(192) for i in
+                        (dhgr_row(y,0),dhgr_row(y,1)))
+    old,new=linear(old),linear(new)
     data=bytearray()
     prev=-256
     i=0
@@ -93,8 +91,7 @@ def spans(old,new,gs):
         if old[i]==new[i]:
             i+=1
             continue
-        limit=min(len(new),i+120)
-        if not gs:limit=min(limit,i+40-i%40)
+        limit=i+40-i%40
         j=i+1
         while j<limit and new[j]==new[i]:j+=1
         fill=j-i>=5
@@ -104,10 +101,10 @@ def spans(old,new,gs):
                 if new[j:j+3]==old[j:j+3] or new[j:j+5]==new[j:j+1]*5:break
                 j+=1
             while j>i+1 and new[j-1]==old[j-1]:j-=1
-        addr=0x2000+i if gs else (i//40)*64+i%40
-        white=0xdd if gs else 0x7f
+        addr=(i//40)*64+i%40
+        white=0x7f
         op=j-i if not fill else (128+j-i if new[i]==white else 127)
-        if not gs and not fill:
+        if not fill:
             # DHGR pixels use seven bits. Mark the last literal byte with
             # bit 7 so the opcode itself can hold the destination delta.
             if 0<addr-prev<126:data.append(addr-prev)
@@ -118,15 +115,14 @@ def spans(old,new,gs):
             data.append(op)
             if 0<addr-prev<256:data.append(addr-prev)
             else:data.extend(struct.pack('<BH',0,addr))
-            if not fill:data.extend(new[i:j])
-            elif op==127:data.extend((j-i,new[i]))
+            if op==127:data.extend((j-i,new[i]))
         prev=addr
         i=j
     data.append(0)
     return bytes(data)
 
-def patches(gs):
-    art=Art(gs)
+def patches():
+    art=Art()
     frames={}
     changes={}
     seq=[]
@@ -135,15 +131,15 @@ def patches(gs):
     for k,duration in script():
         # During the blink only the outline changes. Avoid redrawing
         # the whole window on the 1 MHz machines just to restore it.
-        if not gs and k==256 and last==262:
+        if k==256 and last==262:
             k=1256
             frames[k]=frames[256]
-        if k not in frames:frames[k]=pack(art.draw(k),gs)
+        if k not in frames:frames[k]=pack(art.draw(k))
         seq.append((k,duration))
         sources.setdefault(k,set()).add(last)
         last=k
     for k,_ in spin():
-        if k not in frames:frames[k]=pack(art.spinning(k-1800),gs)
+        if k not in frames:frames[k]=pack(art.spinning(k-1800))
         sources.setdefault(k,set()).add(last)
         last=k
     assert frames[last]==frames[849]
@@ -156,10 +152,10 @@ def patches(gs):
             a=np.frombuffer(dst,np.uint8)
             diff=np.any([np.frombuffer(frames[p],np.uint8)!=a for p in prev],axis=0)
             old=(a^diff).tobytes()
-        changes[k]=spans(old,dst,gs)
+        changes[k]=spans(old,dst)
     return changes,seq,frames
 
-def verify(changes,seq,frames,gs):
+def verify(changes,seq,frames):
     buf=bytearray(len(frames[180]))
     for k,_ in (seq+spin())*2+seq+spin()*2:
         p=changes[k]
@@ -167,7 +163,7 @@ def verify(changes,seq,frames,gs):
         while p[i]:
             n=p[i]
             i+=1
-            compact=not gs and n<127
+            compact=n<127
             if compact:
                 step=0 if n==126 else n
             else:
@@ -185,24 +181,18 @@ def verify(changes,seq,frames,gs):
             elif n==127:
                 out=p[i+1:i+2]*p[i]
                 i+=2
-            elif n&128:out=bytes([0xdd if gs else 0x7f])*(n&127)
-            else:
-                out=p[i:i+n]
-                i+=n
-            offset=dst-0x2000 if gs else dhgr_row(dst>>7,(dst>>6)&1)+(dst&63)
+            else:out=bytes([0x7f])*(n&127)
+            offset=dhgr_row(dst>>7,(dst>>6)&1)+(dst&63)
             buf[offset:offset+len(out)]=out
         assert buf==frames[k],k
 
-def scheduled(seq,gs):
+def scheduled(seq):
     # Most incremental steps finish within one refresh. Give a window change
     # time to paint BEFORE the first letter or bond is due, otherwise the first
     # few additions all complete on one refresh. Costs in stock MAME VBLs.
     lead=dict(zip([218,256,262,469,481,497,508,517,529,540,362,380,781],
-                  [6,7,2,5,5,5,2,5,2,4,5,4,2] if gs else
-                  [12,13,2,8,9,9,3,8,3,9,8,9,4]))
-    if not gs:
-        lead[1256]=2
-        lead[508]=5
+                  [12,13,2,8,9,9,5,8,3,9,8,9,4]))
+    lead[1256]=2
     # No drawing lead on the stepped turn. The chirp starts each update.
     end=target=sum(n for k,n in seq)
     durations=[]
@@ -217,12 +207,12 @@ def scheduled(seq,gs):
     assert end==0
     return durations[::-1]
 
-def info_page(gs):
+def info_page():
     # Two preformatted 40-column lines fit at the end of each cue array.
     # Apple text page 1 is interleaved in three groups of eight rows.
     lines=[
         (2, f'HELLO.COMPUTER   VERSION {VERSION}'),
-        (4, 'APPLE IIGS   /   320 X 200' if gs else 'APPLE II   /   MONO 560 X 192'),
+        (4, 'APPLE II   /   MONO 560 X 192'),
         (7, 'By Rob Perissi 2026'),
         (8, 'a2cogs.com'),
         (12,'Type anything to enter the formula.'),
@@ -239,17 +229,16 @@ def info_page(gs):
         line=bytes((c&63 if row==2 else c|128) for c in text.center(40).encode('ascii'))
         yield address,line
 
-def compile_show(gs,path):
-    changes,seq,frames=patches(gs)
-    verify(changes,seq,frames,gs)
+def compile_show(path):
+    changes,seq,frames=patches()
+    verify(changes,seq,frames)
     # Low byte / high byte / memory selector / wait, four parallel arrays.
     # On the IIe selectors 0 and 1 are regular RAM. Regions 3 and 7 use
     # the two auxiliary language card banks, 5 is low auxiliary memory.
     # Leave the main language card intact for ProDOS QUIT.
-    layout=([(2,0,0xc000),(3,0,0xc000),(4,0,0xc000)] if gs else
-            [(7,0xd000,0x1000),
+    layout=[(7,0xd000,0x1000),
              (3,0xd000,0x3000),(5,0x0e00,0x1200),(1,0x4000,0x8000),
-             (0,0x4400,0x7b00)])
+             (0,0x4400,0x7b00)]
     chips={bank:bytearray() for bank,_,_ in layout}
     where={}
     for k,patch in sorted(changes.items(),key=lambda a:-len(a[1])):
@@ -260,7 +249,7 @@ def compile_show(gs,path):
                 break
         else:raise ValueError(f'out of RAM at {k}, {sum(map(len,changes.values()))} bytes')
     index=bytearray(1024)
-    waits=scheduled(seq,gs)+[n for k,n in spin()]
+    waits=scheduled(seq)+[n for k,n in spin()]
     assert len(waits)<=256-80, 'Cue arrays overlap the info page'
     for i,(k,n) in enumerate(seq+spin()):
         address,bank=where[k]
@@ -273,7 +262,7 @@ def compile_show(gs,path):
     # The first eight rows fit in the cue arrays. Keep additional rows
     # after the player's code, outside the frame index.
     extra=bytearray()
-    for i,(dest,line) in enumerate(info_page(gs)):
+    for i,(dest,line) in enumerate(info_page()):
         if i<8:
             offset=(i//2)*256+176+(i%2)*40
             index[offset:offset+40]=line
@@ -288,27 +277,25 @@ def compile_show(gs,path):
           'free by region:',[limit-len(chips[b]) for b,_,limit in layout])
     data=bytearray()
     for bank,base,limit in layout:
-        if not gs and bank==0:data.extend(index)
+        if bank==0:data.extend(index)
         data.extend(chips[bank].ljust(limit,b'\0'))
-    if gs:data.extend(index)
     (path/'frames').write_bytes(data)
     keys=[k for k,n in seq]
     # Align the single beep at 1:51.7 with the nearest circled sphere.
     ticks=np.cumsum([0]+[n for k,n in seq])
     beep=min((i for i,k in enumerate(keys) if k==508),key=lambda i:abs(ticks[i]-1106))
-    marks=dict(COUNT=len(seq),LIMIT=len(waits),GS=int(gs),BEEP=beep,
+    marks=dict(COUNT=len(seq),LIMIT=len(waits),BEEP=beep,
                TURN=keys.index(781),CHIRP=keys.index(POSES[0]))
     (path/'params.inc').write_text(''.join(f'{k} = {v}\n' for k,v in marks.items()))
-    (path/'palette.bin').write_bytes(struct.pack('<16H',*PALETTE))
     for k,v in frames.items():(path/f'{k}.raw').write_bytes(v)
     for k,_ in spin():
         (path/f'spin-{k}.raw').write_bytes(frames[k])
     (path/'order.txt').write_text(''.join(f'{k} {n}\n' for k,n in seq+spin()))
 
-def disk(gs,system):
-    p=WORK/('IIgs' if gs else 'IIe')
+def disk(system):
+    p=WORK
     p.mkdir(exist_ok=True,parents=True)
-    compile_show(gs,p)
+    compile_show(p)
     def run(*cmd,**kw):
         subprocess.run(cmd,cwd=p,check=True,**kw)
     for name,base in [('player','0800'),('boot','2000')]:
@@ -320,7 +307,7 @@ def disk(gs,system):
     image=p/DISK
     temp=p/'new.po'
     temp.unlink(missing_ok=True)
-    run(ac,'-pro800' if gs else '-pro140',temp,'HELLO.COMPUTER')
+    run(ac,'-pro140',temp,'HELLO.COMPUTER')
     with temp.open('r+b') as f:f.write(blocks)
     for data,name,kind,addr in [(prodos,'PRODOS','SYS','2000'),
                                  ((p/'boot').read_bytes(),'HELLO.SYSTEM','SYS','2000'),
@@ -333,10 +320,8 @@ def disk(gs,system):
 def boot_files(donor):
     # Only the boot blocks and the operating system come from the donor.
     # Never use a build output as an input, even through a symlink.
-    for folder in ('IIe','IIgs'):
-        for name in (DISK,'new.po'):
-            if donor.resolve()==(WORK/folder/name).resolve():
-                raise SystemExit('Keep the donor disk outside the build directory.')
+    if donor.resolve().is_relative_to(WORK):
+        raise SystemExit('Keep the donor disk outside the build directory.')
     with donor.open('rb') as f:blocks=f.read(1024)
     if len(blocks)!=1024 or blocks[0]!=1:
         raise SystemExit('Expected a bootable ProDOS-order .po image.')
@@ -352,5 +337,4 @@ if __name__=='__main__':
                         help='also create boot disks using a ProDOS 8 system disk')
     args=parser.parse_args()
     system=boot_files(args.disk) if args.disk else None
-    disk(False,system)
-    disk(True,system)
+    disk(system)

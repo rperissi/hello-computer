@@ -2,13 +2,7 @@
 ; during playback. The show clock counts retraces during blits as well
 ; as between them. Only speaker pitch uses a cycle-counted delay.
 .include "params.inc"
-.if GS
-        .setcpu "65816"
-        .a8
-        .i8
-.else
         .setcpu "6502"
-.endif
 src     = $70
 dst     = $73
 op      = $76
@@ -27,11 +21,7 @@ oldvideo= $85
 oldspeed= $86
 border  = $87
 GRACE   = 5*60
-.if GS
-address = dst
-.else
 address = $7e
-.endif
 LO      = $4000
 HI      = $4100
 REGION  = $4200
@@ -80,70 +70,6 @@ read:   .byte 4,0
 close:  .byte 1,0
 name:   .byte 6,"FRAMES"
 assets:
-.if GS
-        ; Two 24K reads per bank. MVN changes DBR; always restore it for MLI.
-        lda #2
-        sta move+1
-bank:   lda #0
-        sta block+2
-half:   lda #$60
-        ldx #$40
-        jsr fetch
-        php
-        sei
-        phb
-        clc
-        xce
-        rep #$30
-        .a16
-        .i16
-        ldx #$4000
-block:  ldy #0
-        lda #$5fff
-move:   mvn #$00,#$02
-        sec
-        xce
-        .a8
-        .i8
-        plb
-        plp
-        lda block+2
-        bne nextbank
-        lda #$60
-        sta block+2
-        bra half
-nextbank:
-        inc move+1
-        lda move+1
-        cmp #5
-        bne bank
-        lda #4
-        ldx #$40
-        jsr fetch
-        jsr finish
-        clc
-        xce
-        lda $c036
-        ora #$80
-        sta $c036
-        jsr black
-        ; Select linear SHR mapping *before* the first E1 pixels, SCBs and
-        ; palette writes. Leave SHR display off until the desktop is ready.
-        lda #$41
-        sta $c029
-        ldx #0
-        lda #0
-:       sta f:$e19d00,x
-        inx
-        bne :-
-        ldx #31
-:       lda palette,x
-        sta f:$e19e00,x
-        dex
-        bpl :-
-        lda #$e1
-        sta dst+2
-.else
         ; Fill both auxiliary $D000 banks. No calls or stack use while
         ; ALTZP selects the auxiliary stack. Leave main LC for ProDOS.
         lda #$10
@@ -256,7 +182,6 @@ putlc:  sta $d000,y
         bit $c054
         sta $c001
         bit $c05e
-.endif
         bit $c010
         lda #0
         sta held
@@ -299,20 +224,12 @@ note:
         ldx cue
 silent:
         lda REGION,x
-.if GS
-        sta src+2
-.else
         tay
-.endif
         lda LO,x
         pha
         lda HI,x
         tax
         pla
-.if GS
-        sta src
-        stx src+1
-.else
         cpy #1
         bne :+
         sta $c003
@@ -330,28 +247,20 @@ silent:
         tya
 :       sta src
         stx src+1
-.endif
         lda #0
         sta elapsed
         jsr draw
         ldx elapsed
         lda phase
-.if !GS
         sta $c008
         sta $c002
         bit $c08b
         sta phase
         bit $c054
-.endif
         lda ready
         bne subtract
-.if GS
-        lda #$c1
-        sta $c029
-.else
         sta $c00d
         bit $c050
-.endif
         lda #$ac
         sta ready
         ldx #0
@@ -486,12 +395,10 @@ expired:sta guard
 play:   stx pitch
         lda #0
         sta elapsed
-.if !GS
         ; The 140K disk also boots on a IIgs. Its inverted VBL patch
         ; identifies that machine; only slow it down for speaker edges.
         lda polarity+1
         beq edge
-.endif
         lda $c036
         pha
         and #$7f
@@ -505,10 +412,8 @@ edge:   bit $c030
         jsr clock
         dey
         bne edge
-.if !GS
         lda polarity+1
         beq charged
-.endif
         pla
         sta $c036
 charged:
@@ -518,32 +423,22 @@ charged:
         sta remain
         rts
 
-; Solid spans and SHR literals have an explicit delta (0 = absolute).
+; Solid spans have an explicit delta (0 = absolute).
 ; DHGR literal opcodes are themselves deltas (126 = absolute).
 .macro readbyte
-.if GS
-        lda [src],y
-.else
         lda (src),y
-.endif
 .endmacro
 .macro writebyte
-.if GS
-        sta [dst],y
-.else
         sta (dst),y
-.endif
 .endmacro
 draw:   ldy #0
         readbyte
         bne :+
         rts
 :       sta op
-.if !GS
         cmp #126
         beq absolute
         bcc relative
-.endif
         iny
         readbyte
         beq absolute
@@ -572,7 +467,6 @@ payload:
         bcc :+
         inc src+1
 :
-.if !GS
         ; Two scanlines share a table entry. Select the plane and add
         ; $400 for the odd line. No span crosses the end of a row.
         ldx address+1
@@ -593,21 +487,10 @@ even:   sta dst+1
         clc
         adc rowlo,x
         sta dst
-.endif
         lda op
         bmi white
         cmp #127
         beq solid
-.if GS
-        tay
-        dey
-literal:
-        readbyte
-        writebyte
-        dey
-        bpl literal
-        lda op
-.else
         ; Only the final byte carries the high bit. Strip it in place.
         ldy #$ff
 literal:iny
@@ -618,7 +501,6 @@ literal:iny
         writebyte
         iny
         tya
-.endif
 forward:
         clc
         adc src
@@ -645,22 +527,14 @@ solid:  ldy #0
 white:  and #127
         tay
         dey
-.if GS
-        lda #$dd
-.else
         lda #$7f
-.endif
 :       writebyte
         dey
         bpl :-
         jsr clock
         jmp draw
 clock:  lda $c019
-.if GS
-        eor #$80
-.else
 polarity:eor #0
-.endif
         and #$80
         cmp phase
         beq done
@@ -669,9 +543,6 @@ polarity:eor #0
         bne done
         inc elapsed
 done:   rts
-.if GS
-palette:.incbin "palette.bin"
-.else
 iic:    nop
         nop
         bit $c019
@@ -705,7 +576,6 @@ rowhi:
         .repeat 96,I
         .byte >($2000+(I .mod 4)*2048+((I/4) .mod 8)*128)
         .endrepeat
-.endif
 ; Return 0 for no new key, 1 for typing, or the Open-Apple letter.
 ; $C010 reports the regular keys, independent of the Apple modifier.
 ; It also clears the strobe, so only check release while filtering a
@@ -738,13 +608,8 @@ info:   ldx #39
 :       .include "info.inc"
         dex
         bpl :-
-.if GS
-        lda #$41
-        sta $c029
-.else
         sta $c00c
         bit $c051
-.endif
         ; A fresh H/I dismisses Help, D switches modes, Q still quits.
 :       jsr readkey
         beq :-
@@ -752,19 +617,10 @@ info:   ldx #39
         cmp #'Q'
         beq quit
         sta held
-.if GS
-        lda #$c1
-        sta $c029
-.else
         sta $c00d
         bit $c050
-.endif
         rts
 quit:   bit $c010
-.if GS
-        sec
-        xce
-.else
         sta $c00c
         bit $c05f
         sta $c000
@@ -779,7 +635,6 @@ quit:   bit $c010
         sta $c07e
 :       lda polarity+1
         beq text
-.endif
         lda oldspeed
         sta $c036
         lda oldvideo
